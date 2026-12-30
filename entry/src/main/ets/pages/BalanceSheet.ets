@@ -829,6 +829,18 @@ export struct BalanceSheetView {
     return y + 34;
   }
 
+  private async writePdf(path: string, mode: number, data: ArrayBuffer): Promise<void> {
+    const file: fs.File = await fs.open(path, mode);
+    try {
+      const written: number = await fs.write(file.fd, data);
+      if (written !== data.byteLength) {
+        throw new Error('PDF 写入不完整');
+      }
+    } finally {
+      await fs.close(file);
+    }
+  }
+
   /** 生成 PDF 并引导用户选择保存位置 */
   private async exportToPdf(): Promise<void> {
     if (this.exporting) {
@@ -843,23 +855,21 @@ export struct BalanceSheetView {
 
       // 保存到应用沙箱
       const ctx = getContext(this) as common.UIAbilityContext;
-      const tempPath = `${ctx.filesDir}/${this.exportFileName()}.pdf`;
-      const file = fs.openSync(tempPath, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
-      fs.writeSync(file.fd, pdf.buffer as ArrayBuffer);
-      fs.closeSync(file.fd);
+      const fileName: string = `${this.exportFileName()}.pdf`;
+      const tempPath: string = `${ctx.filesDir}/${fileName}`;
+      const data: ArrayBuffer = pdf.buffer as ArrayBuffer;
+      await this.writePdf(tempPath, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC, data);
       console.info(`[BalanceSheet] temp pdf written: ${tempPath}, size=${pdf.length}`);
 
       // 引导用户选择保存位置（对齐安卓创建文件）
       const savePicker = new picker.DocumentViewPicker(ctx);
       const opts = new picker.DocumentSaveOptions();
-      opts.newFileNames = [`${this.exportFileName()}.pdf`];
+      opts.newFileNames = [fileName];
       const uris = await savePicker.save(opts);
       console.info(`[BalanceSheet] save picker result: ${JSON.stringify(uris)}`);
       if (uris && uris.length > 0) {
         // 直接打开 picker 返回的 URI 写入 PDF 内容（标准做法；目标重名时由 picker 提示处理）
-        const destFile = fs.openSync(uris[0], fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
-        fs.writeSync(destFile.fd, pdf.buffer as ArrayBuffer);
-        fs.closeSync(destFile.fd);
+        await this.writePdf(uris[0], fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC, data);
         console.info(`[BalanceSheet] pdf saved to ${uris[0]}`);
         promptAction.showToast({ message: '已导出 PDF' });
       } else {
